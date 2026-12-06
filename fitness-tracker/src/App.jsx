@@ -452,6 +452,14 @@ export default function App() {
     const res = await storage.set("profile", JSON.stringify(next), false).catch(() => null);
     if (res) drive.scheduleSync();
   };
+  // Daily rep target: shown under the day's volume with how much is left. 0 = off.
+  const repTarget = Number(profile.repTarget?.reps) > 0 ? Number(profile.repTarget.reps) : 0;
+  const saveRepTarget = async (reps) => {
+    const next = { ...profile, repTarget: { reps, at: Date.now() } };
+    setProfile(next);
+    const res = await storage.set("profile", JSON.stringify(next), false).catch(() => null);
+    if (res) drive.scheduleSync();
+  };
   const saveSplit = async (value) => {
     const next = { ...profile, split: { ...value, at: Date.now() } };
     setProfile(next);
@@ -949,7 +957,7 @@ export default function App() {
           </div>
         )}
       </header>
-      {menuOpen && <AppMenu theme={theme} onTheme={(t) => { chooseTheme(t); closeMenu(); }} onWeighIn={() => { openPanel("weighin"); closeMenu(); }} split={split.id} onSplit={(id) => { const sp = SPLITS.find((x) => x.id === id); saveSplit({ id, sets: sp.sets, reps: sp.reps }); closeMenu(); }} firstPct={firstPct} onFirstSet={(pct) => { saveFirstSet(pct); closeMenu(); }} liftUnit={liftUnit} onLiftUnit={(u) => { saveLiftUnit(u); closeMenu(); }} onAdjustSplit={() => { openPanel("split"); closeMenu(); }} onBackup={() => { openPanel("backup"); closeMenu(); }} onClose={closeMenu} buttonRef={menuBtnRef} />}
+      {menuOpen && <AppMenu theme={theme} onTheme={(t) => { chooseTheme(t); closeMenu(); }} onWeighIn={() => { openPanel("weighin"); closeMenu(); }} split={split.id} onSplit={(id) => { const sp = SPLITS.find((x) => x.id === id); saveSplit({ id, sets: sp.sets, reps: sp.reps }); closeMenu(); }} firstPct={firstPct} onFirstSet={(pct) => { saveFirstSet(pct); closeMenu(); }} repTarget={repTarget} onRepTarget={(n) => { saveRepTarget(n); closeMenu(); }} liftUnit={liftUnit} onLiftUnit={(u) => { saveLiftUnit(u); closeMenu(); }} onAdjustSplit={() => { openPanel("split"); closeMenu(); }} onBackup={() => { openPanel("backup"); closeMenu(); }} onClose={closeMenu} buttonRef={menuBtnRef} />}
       <SyncNotice />
       {!online && (
         <div role="status" style={styles.offlineNote}>
@@ -1182,7 +1190,7 @@ export default function App() {
               liftUnit={liftUnit}
               defaults={{ sets: String(split.sets), reps: String(split.reps) }}
               footer={dayEntries.strength && dayEntries.strength.length > 0 ? (
-                <StrengthFooter isDumbbell={isDumbbell}
+                <StrengthFooter isDumbbell={isDumbbell} repTarget={repTarget}
                   entries={dayEntries.strength}
                   bodyweightKg={bwOnDay(cursor, selected)}
                   onSaveBodyweight={saveBodyweight}
@@ -1249,7 +1257,28 @@ export default function App() {
 
 // The ☰ menu under the header. It sits outside the header so the header's
 // theme styling (dark text overrides, Gotham's cut corner) doesn't reach it.
-function AppMenu({ theme, onTheme, onWeighIn, split, onSplit, onAdjustSplit, firstPct, onFirstSet, liftUnit, onLiftUnit, onBackup, onClose, buttonRef }) {
+// Menu page for the daily rep target: a number, saved, or turned off.
+function RepTargetMenu({ repTarget, onSave, backItem }) {
+  const [value, setValue] = useState(repTarget ? String(repTarget) : "");
+  const n = Math.round(Number(value));
+  const ok = n > 0 && n <= 100000;
+  return (
+    <>
+      {backItem}
+      <p style={styles.menuNote}>Reps to do each day, counting every set of every lift. The day's sets show how many are left.</p>
+      <form onSubmit={(e) => { e.preventDefault(); if (ok) onSave(n); }} style={styles.menuForm}>
+        <label style={styles.fieldLabel}>
+          Reps per day
+          <input type="number" inputMode="numeric" min="1" step="1" placeholder="300" value={value} onChange={(e) => setValue(e.target.value)} style={styles.input} autoComplete="off" />
+        </label>
+        <button type="submit" disabled={!ok} style={{ ...styles.submitBtn, background: rust, opacity: ok ? 1 : 0.5 }}>Save target</button>
+        {repTarget > 0 && <button type="button" onClick={() => onSave(0)} style={{ ...styles.menuItem, justifyContent: "center" }}>Turn off</button>}
+      </form>
+    </>
+  );
+}
+
+function AppMenu({ theme, onTheme, onWeighIn, split, onSplit, onAdjustSplit, firstPct, onFirstSet, repTarget = 0, onRepTarget, liftUnit, onLiftUnit, onBackup, onClose, buttonRef }) {
   const ref = useRef(null);
   // "main", or a sub-menu: "theme", "split" or "firstset".
   const [view, setView] = useState("main");
@@ -1285,6 +1314,8 @@ function AppMenu({ theme, onTheme, onWeighIn, split, onSplit, onAdjustSplit, fir
   const open = (sub) => { cameFrom.current = sub; setView(sub); };
   const back = () => setView("main");
   const onKeyDown = (e) => {
+    // In the rep target form, keys type and move between its fields; only Escape closes.
+    if (e.target.closest?.("form")) { if (e.key === "Escape") { e.preventDefault(); onClose(); } return; }
     const items = [...ref.current.querySelectorAll('[role^="menuitem"]')];
     const i = items.indexOf(document.activeElement);
     if (e.key === "Escape") { e.preventDefault(); onClose(); }
@@ -1310,12 +1341,13 @@ function AppMenu({ theme, onTheme, onWeighIn, split, onSplit, onAdjustSplit, fir
   );
   const splitName = (SPLITS.find((sp) => sp.id === split) || SPLITS[0]).name.split(" ·")[0];
   return (
-    <div id="app-menu" ref={ref} role="menu" aria-label={view === "theme" ? "Theme" : view === "split" ? "Training split" : view === "firstset" ? "First set weight" : view === "lift" ? "Lifting weights" : "Menu"} onKeyDown={onKeyDown} style={{ ...styles.menu, ...(pos || { visibility: "hidden" }) }}>
+    <div id="app-menu" ref={ref} role="menu" aria-label={view === "theme" ? "Theme" : view === "split" ? "Training split" : view === "firstset" ? "First set weight" : view === "reps" ? "Daily rep target" : view === "lift" ? "Lifting weights" : "Menu"} onKeyDown={onKeyDown} style={{ ...styles.menu, ...(pos || { visibility: "hidden" }) }}>
       {view === "main" && (
         <>
           {subItem("theme", "Theme", THEMES[theme]?.label)}
           {subItem("split", "Training split", splitName)}
           {subItem("firstset", "First set weight", `${firstPct}%`)}
+          {subItem("reps", "Daily rep target", repTarget ? `${repTarget.toLocaleString()} reps` : "Off")}
           {subItem("lift", "Lifting weights", liftUnit)}
           <button type="button" role="menuitem" onClick={onWeighIn} style={styles.menuItem}>
             <span style={{ flex: 1 }}>Weekly weigh-in…</span>
@@ -1371,6 +1403,7 @@ function AppMenu({ theme, onTheme, onWeighIn, split, onSplit, onAdjustSplit, fir
           </div>
         </>
       )}
+      {view === "reps" && <RepTargetMenu repTarget={repTarget} onSave={onRepTarget} backItem={backItem("Daily rep target")} />}
       {view === "firstset" && (
         <>
           {backItem("First set weight")}
@@ -1511,7 +1544,10 @@ function planValues(sectionType, plan) {
   return mins ? { duration: mins[1] } : {};
 }
 
-function StrengthFooter({ entries, bodyweightKg, onSaveBodyweight, unit, onUnit, liftUnit = "kg", isDumbbell }) {
+function StrengthFooter({ entries, bodyweightKg, onSaveBodyweight, unit, onUnit, liftUnit = "kg", isDumbbell, repTarget = 0 }) {
+  // Every rep of every set, body-weight sets included.
+  const reps = (entries || []).reduce((sum, e) => sum + (Number(e.sets) || 0) * (Number(e.reps) || 0), 0);
+  const leftPct = repTarget ? Math.max(0, Math.round(((repTarget - reps) / repTarget) * 100)) : 0;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState({ main: "", extra: "" });
   const [error, setError] = useState("");
@@ -1534,6 +1570,16 @@ function StrengthFooter({ entries, bodyweightKg, onSaveBodyweight, unit, onUnit,
         Volume<span className="ft-hint ft-hint-inline"> (reps × each set's weight)</span>: {liftValue(strengthVolume(entries, bodyweightKg, isDumbbell), liftUnit).toLocaleString(undefined, { maximumFractionDigits: 1 })} {liftUnit}
         {hasBw && !known && ` · ${bodyweightReps(entries).toLocaleString()} body-weight reps not counted`}
       </span>
+      <span role="status" aria-label="Rep count">
+        {repTarget
+          ? `Reps: ${reps.toLocaleString()} of ${repTarget.toLocaleString()} · ${reps >= repTarget ? "target met" : `${leftPct}% left`}`
+          : `Reps: ${reps.toLocaleString()}`}
+      </span>
+      {repTarget > 0 && (
+        <span aria-hidden="true" style={styles.repTrack}>
+          <span style={{ ...styles.repFill, width: `${Math.min(100, 100 - leftPct)}%` }} />
+        </span>
+      )}
       {hasBw && !editing && (
         <span style={styles.bwLine}>
           {known ? `Body weight ${bwText(bodyweightKg, unit)} included` : "Add your body weight to count body-weight sets."}
@@ -3315,6 +3361,9 @@ const styles = {
   formDeleteBtn: { alignSelf: "flex-start", marginTop: 6, fontFamily: "'IBM Plex Mono', monospace", fontSize: 16, background: "transparent", border: "none", textDecoration: "underline", padding: "8px 0", minHeight: 40 },
   editingNote: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 13, color: inkFaint },
   footerStack: { display: "flex", flexDirection: "column", gap: 4 },
+  repTrack: { display: "block", height: 6, borderRadius: 3, background: C.rustSoft, overflow: "hidden", maxWidth: 320 },
+  repFill: { display: "block", height: "100%", background: rust, borderRadius: 3 },
+  menuForm: { display: "flex", flexDirection: "column", gap: 8, padding: "4px 8px 8px" },
   bwLine: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 8px", fontWeight: 400, color: inkFaint, fontSize: 13 },
   bwEditBtn: {
     fontFamily: "'IBM Plex Mono', monospace",
